@@ -1,0 +1,1 @@
+# Osobisty-planer-posi-k-w-Choose-visibility
