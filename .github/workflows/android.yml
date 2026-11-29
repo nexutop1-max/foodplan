@@ -1,0 +1,85 @@
+name: Buduj FoodPlan APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Przygotuj aplikacje offline
+        run: |
+          mkdir -p native/www
+          cp index.html icon-192.png icon-512.png manifest.webmanifest native/www/
+          cd native
+          npm init -y
+          npm install --save-exact @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7
+          cat > capacitor.config.json <<'JSON'
+          {"appId":"pl.foodplan.personal","appName":"FoodPlan","webDir":"www","android":{"adjustMarginsForEdgeToEdge":"force"}}
+          JSON
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('www/index.html')
+          s=p.read_text()
+          s=s.replace("if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});",'')
+          s=s.replace('function download(name,obj){', '''async function download(name,obj){if(window.Capacitor?.isNativePlatform()){try{const {Filesystem,Share}=window.Capacitor.Plugins;const f=await Filesystem.writeFile({path:name,data:JSON.stringify(obj,null,2),directory:'CACHE',encoding:'utf8'});await Share.share({title:'Kopia FoodPlan',files:[f.uri],dialogTitle:'Zapisz lub udostępnij kopię'});}catch(e){notify('Nie zapisano kopii: '+e.message);}return;}''')
+          p.write_text(s)
+          PY
+          npx cap add android
+          mkdir -p android/app/src/main/res/drawable-nodpi
+          cp www/icon-512.png android/app/src/main/res/drawable-nodpi/foodplan_icon.png
+          python - <<'PY'
+          from pathlib import Path
+          import os,re
+          p=Path('android/app/src/main/AndroidManifest.xml')
+          s=p.read_text().replace('@mipmap/ic_launcher_round','@drawable/foodplan_icon').replace('@mipmap/ic_launcher','@drawable/foodplan_icon').replace('android:allowBackup="true"','android:allowBackup="false"')
+          p.write_text(s)
+          p=Path('android/app/build.gradle')
+          s=p.read_text()
+          s=re.sub(r'versionCode\s+\d+', 'versionCode '+os.environ['GITHUB_RUN_NUMBER'],s)
+          s=re.sub(r'versionName\s+"[^"]*"', 'versionName "1.1.'+os.environ['GITHUB_RUN_NUMBER']+'"',s)
+          p.write_text(s)
+          PY
+          npx cap sync android
+      - name: Kompilacja Android
+        working-directory: native/android
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+      - name: Podpisz APK
+        env:
+          SIGNING_SECRET: ${{ secrets.FOODPLAN_SIGNING }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,json,base64,pathlib
+          secret=os.environ['SIGNING_SECRET']
+          if not secret: raise SystemExit('Dodaj sekret FOODPLAN_SIGNING w Settings -> Secrets and variables -> Actions.')
+          s=json.loads(secret)
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          (p/'foodplan.p12').write_bytes(base64.b64decode(s['keystore']))
+          (p/'foodplan-pass').write_text(s['password'])
+          (p/'foodplan.p12').chmod(0o600)
+          (p/'foodplan-pass').chmod(0o600)
+          PY
+          trap 'rm -f "$RUNNER_TEMP/foodplan.p12" "$RUNNER_TEMP/foodplan-pass"' EXIT
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$TOOLS/zipalign" -P 16 -f 4 native/android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/foodplan.p12" --ks-type PKCS12 --ks-key-alias foodplan --ks-pass "file:$RUNNER_TEMP/foodplan-pass" --key-pass "file:$RUNNER_TEMP/foodplan-pass" --out FoodPlan.apk "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" verify --verbose FoodPlan.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FoodPlan-APK
+          path: FoodPlan.apk
+          retention-days: 3
+          if-no-files-found: error
