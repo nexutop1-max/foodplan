@@ -86,7 +86,9 @@ jobs:
           trap 'rm -f "$RUNNER_TEMP/foodplan.p12" "$RUNNER_TEMP/foodplan-pass"' EXIT
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           "$TOOLS/zipalign" -P 16 -f 4 native/android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
-          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/foodplan.p12" --ks-type PKCS12 --ks-key-alias foodplan --ks-pass "file:$RUNNER_TEMP/foodplan-pass" --key-pass "file:$RUNNER_TEMP/foodplan-pass" --out FoodPlan.apk "$RUNNER_TEMP/aligned.apk"
+          export FOODPLAN_KEY_PASSWORD="$(cat "$RUNNER_TEMP/foodplan-pass")"
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/foodplan.p12" --ks-type PKCS12 --ks-key-alias foodplan --ks-pass env:FOODPLAN_KEY_PASSWORD --key-pass env:FOODPLAN_KEY_PASSWORD --out FoodPlan.apk "$RUNNER_TEMP/aligned.apk"
+          unset FOODPLAN_KEY_PASSWORD
           "$TOOLS/apksigner" verify --verbose FoodPlan.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -94,3 +96,4 @@ jobs:
           path: FoodPlan.apk
           retention-days: 3
           if-no-files-found: error
+          
