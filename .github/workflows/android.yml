@@ -1,8 +1,18 @@
 name: Buduj FoodPlan APK
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - icon-*.png
+      - manifest.webmanifest
+      - .github/workflows/android.yml
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: foodplan-android
+  cancel-in-progress: false
 jobs:
   android:
     runs-on: ubuntu-24.04
@@ -96,4 +106,8 @@ jobs:
           path: FoodPlan.apk
           retention-days: 3
           if-no-files-found: error
-          
+      - name: Opublikuj APK w Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "android-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" FoodPlan.apk --target "$GITHUB_SHA" --title "FoodPlan Android #${GITHUB_RUN_NUMBER}" --notes "Podpisany instalator Android. Zainstaluj bez usuwania poprzedniej wersji." --latest
